@@ -5,10 +5,17 @@ import { Mail, Phone, MessageSquare, Send, CheckCircle2, Circle, Bell, BellOff, 
 
 interface Lead {
   id: string;
-  name: string;
+  // Bot fields
+  name?: string;
+  phone?: string;
+  // Web form fields
+  clientName?: string;
+  phoneNumber?: string;
+  // Shared/display fields (normalized)
+  displayName: string;
+  displayPhone: string;
   email: string;
-  phone: string;
-  requirement: string;
+  requirement?: string;
   timestamp?: any;
   attended?: boolean;
   comment?: string;
@@ -31,7 +38,7 @@ function showLeadNotification(lead: Lead) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
 
   const service = lead.serviceInterest ? ` — ${lead.serviceInterest}` : '';
-  const n = new Notification(`🔔 Nuevo lead: ${lead.name}`, {
+  const n = new Notification(`🔔 Nuevo lead: ${lead.displayName}`, {
     body: `Interesado en${service || ' tus servicios'}.\nToca para ver los detalles.`,
     icon: '/icons/icon-512x512.png',
     badge: '/icons/icon-512x512.png',
@@ -97,10 +104,20 @@ function LeadRow({
         </button>
       </td>
       <td className="px-4 py-4">
-        <div className="font-semibold text-gray-900">{lead.name}</div>
+        <div className="font-semibold text-gray-900">{lead.displayName}</div>
         {lead.timestamp && (
           <div className="text-xs text-gray-400 mt-1">
-            {new Date(lead.timestamp?.seconds * 1000).toLocaleString('es-MX')}
+            {(() => {
+              const ts = lead.timestamp;
+              const d = ts?.seconds
+                ? new Date(ts.seconds * 1000)       // Firestore Timestamp
+                : typeof ts === 'string'
+                ? new Date(ts)                       // ISO string
+                : null;
+              return d && !isNaN(d.getTime())
+                ? d.toLocaleString('es-MX')
+                : 'Sin fecha';
+            })()}
           </div>
         )}
       </td>
@@ -112,7 +129,7 @@ function LeadRow({
           </div>
           <div className="flex items-center gap-2">
             <Phone className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-            <span>{lead.phone || '—'}</span>
+            <span>{lead.displayPhone}</span>
           </div>
         </div>
       </td>
@@ -164,9 +181,9 @@ function LeadRow({
       </td>
       <td className="px-4 py-4 whitespace-nowrap text-right">
         <div className="flex gap-1.5 justify-end">
-          {lead.phone && (
+          {lead.displayPhone && lead.displayPhone !== '—' && (
             <a
-              href={`https://wa.me/${lead.phone.replace(/\D/g, '')}`}
+              href={`https://wa.me/${lead.displayPhone.replace(/\D/g, '')}`}
               target="_blank"
               rel="noopener noreferrer"
               className="p-2 text-white bg-[#25D366] hover:bg-[#128C7E] rounded-full transition-colors shadow-sm"
@@ -175,16 +192,16 @@ function LeadRow({
               <Send className="w-3.5 h-3.5" />
             </a>
           )}
-          {lead.phone && (
+          {lead.displayPhone && lead.displayPhone !== '—' && (
             <a
-              href={`tel:${lead.phone}`}
+              href={`tel:${lead.displayPhone}`}
               className="p-2 text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 rounded-full transition-colors shadow-sm"
               title="Llamar"
             >
               <Phone className="w-3.5 h-3.5" />
             </a>
           )}
-          {lead.email && (
+          {lead.email && lead.email !== '—' && (
             <a
               href={`mailto:${lead.email}`}
               className="p-2 text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 rounded-full transition-colors shadow-sm"
@@ -213,7 +230,7 @@ function Toast({ lead, onClose }: { lead: Lead; onClose: () => void }) {
       </div>
       <div className="flex-1 min-w-0">
         <p className="font-semibold text-sm text-cyan-300">¡Nuevo Lead!</p>
-        <p className="text-sm text-white/90 truncate">{lead.name}</p>
+        <p className="text-sm text-white/90 truncate">{lead.displayName}</p>
         {lead.serviceInterest && (
           <p className="text-xs text-white/50 mt-0.5">{lead.serviceInterest}</p>
         )}
@@ -267,7 +284,7 @@ export default function App() {
 
   // ── Activar Push Notifications al celular con FCM ─────────────────────────
   const activatePushNotifications = async () => {
-    if (VAPID_KEY === 'REEMPLAZA_CON_TU_VAPID_KEY') {
+    if (!VAPID_KEY || VAPID_KEY.length < 20) {
       setError('⚠️ Debes configurar tu VAPID Key en src/firebase.ts antes de activar push.');
       setTimeout(() => setError(null), 5000);
       return;
@@ -318,11 +335,29 @@ export default function App() {
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const leadsData: Lead[] = [];
       snapshot.forEach((d) => {
-        leadsData.push({ id: d.id, ...d.data() } as Lead);
+        const data = d.data();
+        // Normalize: support both bot format and web form format
+        const displayName = data.clientName || data.name || 'Sin nombre';
+        const displayPhone = data.phoneNumber || data.phone || '—';
+        leadsData.push({
+          id: d.id,
+          ...data,
+          displayName,
+          displayPhone,
+          email: data.email || '—',
+        } as Lead);
       });
 
-      // Sort: most recent first
-      leadsData.sort((a, b) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0));
+      // Sort: most recent first — handle both Firestore Timestamp and ISO string
+      leadsData.sort((a, b) => {
+        const toMs = (ts: any): number => {
+          if (!ts) return 0;
+          if (ts.seconds) return ts.seconds * 1000; // Firestore Timestamp
+          if (typeof ts === 'string') return new Date(ts).getTime(); // ISO string
+          return 0;
+        };
+        return toMs(b.timestamp) - toMs(a.timestamp);
+      });
 
       // ── Detect new leads (skip first load to avoid spamming)
       if (!isFirstLoad.current) {
