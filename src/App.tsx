@@ -367,9 +367,9 @@ export default function App() {
             showLeadNotification(lead);
             setToast(lead);
 
-            // 🔔 Notificación push vía ntfy.sh (funciona con celular cerrado)
+            // 🔔 Notificación push vía ntfy.sh (Canal Seguro)
             const service = lead.serviceInterest ? ` | ${lead.serviceInterest}` : '';
-            fetch('https://ntfy.sh/yeiya-leads-paty2026', {
+            fetch('https://ntfy.sh/yeiya-leads-secure-7x2w9q-patycabrera-2026', {
               method: 'POST',
               headers: {
                 'Title': `🔔 Nuevo lead: ${lead.displayName}`,
