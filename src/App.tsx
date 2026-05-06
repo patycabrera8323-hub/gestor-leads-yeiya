@@ -1,17 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { collection, onSnapshot, query, doc, updateDoc, setDoc } from 'firebase/firestore';
 import { db, messaging, getToken, onMessage, VAPID_KEY } from './firebase';
-import { Mail, Phone, MessageSquare, Send, CheckCircle2, Circle, Bell, BellOff, Smartphone, Clock, User, Briefcase, Calendar, ChevronRight, LayoutGrid, List } from 'lucide-react';
+import { Mail, Phone, MessageSquare, Send, CheckCircle2, Circle, Bell, BellOff, Smartphone, Clock, User, Briefcase, Calendar, ChevronRight, LayoutGrid, List, Play } from 'lucide-react';
 
 interface Lead {
   id: string;
-  // Bot fields
   name?: string;
   phone?: string;
-  // Web form fields
   clientName?: string;
   phoneNumber?: string;
-  // Shared/display fields (normalized)
   displayName: string;
   displayPhone: string;
   email: string;
@@ -24,188 +21,159 @@ interface Lead {
   contactDate?: string;
 }
 
-const SERVICE_OPTIONS = [
-  "Página web",
-  "Bot",
-  "Automatización",
-  "Análisis de datos",
-  "Cursos",
-  "App"
-];
+const SERVICE_OPTIONS = ["Página web", "Bot", "Automatización", "Análisis de datos", "Cursos", "App"];
 
-// ─── Helper: Format Date Safely ───────────────────────────────────────────────
 function formatSafeDate(ts: any): string {
   if (!ts) return 'Sin fecha';
   try {
-    const d = ts?.seconds
-      ? new Date(ts.seconds * 1000)       // Firestore Timestamp
-      : typeof ts === 'string'
-      ? new Date(ts)                       // ISO string
-      : null;
-    
-    if (!d || isNaN(d.getTime())) return 'Fecha pendiente';
-    return d.toLocaleString('es-MX', {
-      day: 'numeric',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit'
+    const d = ts?.seconds ? new Date(ts.seconds * 1000) : (typeof ts === 'string' ? new Date(ts) : null);
+    if (!d || isNaN(d.getTime())) return '—';
+    return d.toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  } catch (e) { return '—'; }
+}
+
+const NTFY_URL = 'https://ntfy.sh/yeiya-leads-secure-7x2w9q-patycabrera-2026';
+
+async function sendNtfy(title: string, message: string) {
+  try {
+    await fetch(NTFY_URL, {
+      method: 'POST',
+      body: message,
+      headers: { 'Title': title, 'Priority': 'high', 'Tags': 'bell,tada' }
     });
+    return true;
   } catch (e) {
-    return 'Error en fecha';
+    console.error("Ntfy error:", e);
+    return false;
   }
 }
 
-// ─── Notification helper ──────────────────────────────────────────────────────
-function showLeadNotification(lead: Lead) {
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
-
-  const service = lead.serviceInterest ? ` — ${lead.serviceInterest}` : '';
-  const n = new Notification(`🔔 Nuevo lead: ${lead.displayName}`, {
-    body: `Interesado en${service || ' tus servicios'}.\nToca para ver los detalles.`,
-    icon: '/icons/icon-512x512.png',
-    badge: '/icons/icon-512x512.png',
-    tag: lead.id,
-    requireInteraction: true,
-  });
-  n.onclick = () => {
-    window.focus();
-    n.close();
-  };
+// ─── Desktop Table Component ────────────────────────────────────────────────
+function DesktopTable({ leads, onToggleAttended, onUpdateComment, onUpdateService, onUpdateContactDate }: any) {
+  return (
+    <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+      <table className="w-full text-left border-collapse">
+        <thead className="bg-slate-50 border-b border-gray-200 text-[10px] uppercase tracking-wider text-gray-500 font-bold">
+          <tr>
+            <th className="px-4 py-3 text-center w-20">Estado</th>
+            <th className="px-4 py-3">Lead</th>
+            <th className="px-4 py-3">Contacto</th>
+            <th className="px-4 py-3">Interés / Comentario</th>
+            <th className="px-4 py-3">Servicio</th>
+            <th className="px-4 py-3">Cita</th>
+            <th className="px-4 py-3 text-right">Acciones</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100">
+          {leads.map((lead: Lead) => (
+            <tr key={lead.id} className={`hover:bg-gray-50 transition-colors ${lead.attended ? 'bg-emerald-50/30' : ''}`}>
+              <td className="px-4 py-4 text-center">
+                <button onClick={() => onToggleAttended(lead.id, !!lead.attended)} className="p-1">
+                  {lead.attended ? <CheckCircle2 className="w-6 h-6 text-emerald-500" /> : <Circle className="w-6 h-6 text-gray-300" />}
+                </button>
+              </td>
+              <td className="px-4 py-4">
+                <div className="font-bold text-gray-900 text-sm">{lead.displayName}</div>
+                <div className="text-[10px] text-gray-400">{formatSafeDate(lead.timestamp)}</div>
+              </td>
+              <td className="px-4 py-4">
+                <div className="text-xs text-gray-600 space-y-0.5">
+                  <div className="flex items-center gap-1.5"><Mail className="w-3 h-3" /> {lead.email}</div>
+                  <div className="flex items-center gap-1.5"><Phone className="w-3 h-3" /> {lead.displayPhone}</div>
+                </div>
+              </td>
+              <td className="px-4 py-4 max-w-xs">
+                <p className="text-xs text-gray-600 italic line-clamp-1">"{lead.requirement || '—'}"</p>
+                <textarea 
+                  className="w-full mt-2 text-[11px] border border-gray-100 rounded p-1.5 bg-gray-50 focus:bg-white outline-none"
+                  placeholder="Nota interna..."
+                  rows={1}
+                  defaultValue={lead.comment || ''}
+                  onBlur={(e) => e.target.value !== lead.comment && onUpdateComment(lead.id, e.target.value)}
+                />
+              </td>
+              <td className="px-4 py-4">
+                <select className="text-[11px] border-gray-100 rounded p-1" value={lead.serviceInterest || ''} onChange={(e) => onUpdateService(lead.id, e.target.value)}>
+                  <option value="">Servicio...</option>
+                  {SERVICE_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+                </select>
+              </td>
+              <td className="px-4 py-4">
+                <input type="date" className="text-[11px] border-gray-100 rounded p-1" value={lead.contactDate || ''} onChange={(e) => onUpdateContactDate(lead.id, e.target.value)} />
+              </td>
+              <td className="px-4 py-4 text-right">
+                <div className="flex gap-2 justify-end">
+                  {lead.displayPhone !== '—' && (
+                    <a href={`https://wa.me/${lead.displayPhone.replace(/\D/g, '')}`} target="_blank" className="p-2 bg-emerald-500 text-white rounded-lg shadow-sm hover:bg-emerald-600 transition-colors">
+                      <Send className="w-4 h-4" />
+                    </a>
+                  )}
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
-// ─── Mobile Card Component ──────────────────────────────────────────────────
-function LeadCard({ 
-  lead, 
-  onToggleAttended, 
-  onUpdateComment, 
-  onUpdateService, 
-  onUpdateContactDate 
-}: { 
-  lead: Lead; 
-  onToggleAttended: (id: string, s: boolean) => void;
-  onUpdateComment: (id: string, c: string) => void;
-  onUpdateService: (id: string, s: string) => void;
-  onUpdateContactDate: (id: string, d: string) => void;
-}) {
-  const [comment, setComment] = useState(lead.comment || '');
-  
+// ─── Compact Mobile Card Component ──────────────────────────────────────────
+function LeadCardCompact({ lead, onToggleAttended, onUpdateComment, onUpdateService, onUpdateContactDate }: any) {
   return (
-    <div className={`bg-white rounded-2xl p-5 mb-4 shadow-sm border transition-all ${lead.attended ? 'border-emerald-100 bg-emerald-50/20' : 'border-gray-100 shadow-md'}`}>
-      <div className="flex justify-between items-start mb-4">
-        <div className="flex items-center gap-3">
-          <div className={`w-10 h-10 rounded-full flex items-center justify-center text-lg font-bold ${lead.attended ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-500'}`}>
+    <div className={`bg-white rounded-xl p-3 mb-2 shadow-sm border ${lead.attended ? 'border-emerald-100 bg-emerald-50/10' : 'border-gray-100'}`}>
+      <div className="flex justify-between items-center mb-2">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center font-bold text-slate-500 text-sm">
             {lead.displayName.charAt(0).toUpperCase()}
           </div>
           <div>
-            <h3 className="font-bold text-gray-900 leading-tight">{lead.displayName}</h3>
-            <p className="text-[11px] text-gray-400 flex items-center gap-1 mt-0.5">
-              <Clock className="w-3 h-3" /> {formatSafeDate(lead.timestamp)}
-            </p>
+            <h3 className="font-bold text-gray-900 text-sm leading-none">{lead.displayName}</h3>
+            <span className="text-[9px] text-gray-400 mt-1 block">{formatSafeDate(lead.timestamp)}</span>
           </div>
         </div>
-        <button 
-          onClick={() => onToggleAttended(lead.id, !!lead.attended)}
-          className={`p-2 rounded-xl transition-all ${lead.attended ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-200' : 'bg-gray-100 text-gray-400'}`}
-        >
-          {lead.attended ? <CheckCircle2 className="w-6 h-6" /> : <Circle className="w-6 h-6" />}
+        <button onClick={() => onToggleAttended(lead.id, !!lead.attended)} className="p-1">
+          {lead.attended ? <CheckCircle2 className="w-5 h-5 text-emerald-500" /> : <Circle className="w-5 h-5 text-gray-300" />}
         </button>
       </div>
 
-      <div className="space-y-3 mb-5">
-        <div className="flex items-center gap-3 text-sm text-gray-600 bg-white/50 p-2 rounded-lg border border-gray-50">
-          <Phone className="w-4 h-4 text-cyan-500" />
-          <span className="font-medium">{lead.displayPhone}</span>
+      <div className="flex flex-wrap gap-2 mb-2">
+        <div className="text-[10px] bg-slate-50 px-2 py-1 rounded flex items-center gap-1 border border-slate-100">
+          <Phone className="w-2.5 h-2.5 text-cyan-500" /> {lead.displayPhone}
         </div>
-        <div className="flex items-center gap-3 text-sm text-gray-600 bg-white/50 p-2 rounded-lg border border-gray-50">
-          <Mail className="w-4 h-4 text-cyan-500" />
-          <span className="truncate">{lead.email}</span>
-        </div>
-        <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-          <p className="text-xs text-slate-400 uppercase font-bold mb-1">Requerimiento:</p>
-          <p className="text-sm text-slate-700 leading-relaxed italic">"{lead.requirement || 'Sin detalles extra'}"</p>
-        </div>
+        {lead.serviceInterest && (
+          <div className="text-[10px] bg-cyan-50 text-cyan-700 px-2 py-1 rounded border border-cyan-100">
+            {lead.serviceInterest}
+          </div>
+        )}
       </div>
-
-      <div className="grid grid-cols-2 gap-2 mb-4">
-        <div className="flex flex-col gap-1">
-          <span className="text-[10px] text-gray-400 uppercase font-bold ml-1">Servicio:</span>
-          <select
-            className="w-full text-xs border-gray-200 rounded-lg p-2 bg-white"
-            value={lead.serviceInterest || ''}
-            onChange={(e) => onUpdateService(lead.id, e.target.value)}
-          >
-            <option value="">Seleccionar...</option>
-            {SERVICE_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-          </select>
-        </div>
-        <div className="flex flex-col gap-1">
-          <span className="text-[10px] text-gray-400 uppercase font-bold ml-1">Cita:</span>
-          <input
-            type="date"
-            className="w-full text-xs border-gray-200 rounded-lg p-2"
-            value={lead.contactDate || ''}
-            onChange={(e) => onUpdateContactDate(lead.id, e.target.value)}
-          />
-        </div>
-      </div>
-
-      <textarea
-        className="w-full text-xs border-gray-200 rounded-xl p-3 mb-4 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-cyan-500 transition-all outline-none"
-        placeholder="Añadir comentario interno..."
-        rows={2}
-        value={comment}
-        onChange={(e) => setComment(e.target.value)}
-        onBlur={() => comment !== lead.comment && onUpdateComment(lead.id, comment)}
-      />
 
       <div className="flex gap-2">
-        {lead.displayPhone !== '—' && (
-          <a href={`https://wa.me/${lead.displayPhone.replace(/\D/g, '')}`} target="_blank" className="flex-1 bg-[#25D366] text-white py-3 rounded-xl flex items-center justify-center gap-2 font-bold text-sm shadow-lg shadow-green-100">
-            <Send className="w-4 h-4" /> WhatsApp
-          </a>
-        )}
-        <a href={`tel:${lead.displayPhone}`} className="bg-white border border-gray-200 p-3 rounded-xl text-gray-700">
-          <Phone className="w-5 h-5" />
+        <a href={`https://wa.me/${lead.displayPhone.replace(/\D/g, '')}`} target="_blank" className="flex-1 bg-[#25D366] text-white py-2 rounded-lg flex items-center justify-center gap-2 font-bold text-xs">
+          <Send className="w-3 h-3" /> WhatsApp
         </a>
+        <a href={`tel:${lead.displayPhone}`} className="bg-slate-100 text-slate-600 px-3 rounded-lg flex items-center"><Phone className="w-4 h-4" /></a>
       </div>
     </div>
   );
 }
 
-// ─── Toast notification ──────────────────────────────────────────────────────
-function Toast({ lead, onClose }: { lead: Lead; onClose: () => void }) {
-  useEffect(() => {
-    const t = setTimeout(onClose, 6000);
-    return () => clearTimeout(t);
-  }, [onClose]);
-
-  return (
-    <div className="fixed bottom-6 inset-x-6 sm:inset-x-auto sm:right-6 z-[100] flex items-start gap-3 bg-slate-900 text-white rounded-2xl shadow-2xl px-5 py-4 max-w-sm border border-cyan-500/30 animate-slide-in">
-      <div className="mt-0.5 w-9 h-9 rounded-full bg-cyan-500/20 flex items-center justify-center shrink-0">
-        <Bell className="w-5 h-5 text-cyan-400" />
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="font-semibold text-sm text-cyan-300">¡Nuevo Lead!</p>
-        <p className="text-sm text-white/90 truncate">{lead.displayName}</p>
-      </div>
-      <button onClick={onClose} className="text-white/40 hover:text-white text-xl leading-none mt-0.5">×</button>
-    </div>
-  );
-}
-
-// ─── Main App ──────────────────────────────────────────────────────────────────
 export default function App() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'pending' | 'followup'>('pending');
-  const [toast, setToast] = useState<Lead | null>(null);
-  const [fcmStatus, setFcmStatus] = useState<'idle' | 'loading' | 'subscribed' | 'error'>('idle');
+  const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
+  const [testStatus, setTestStatus] = useState<'idle' | 'sending' | 'ok' | 'error'>('idle');
 
   const knownLeadIds = useRef<Set<string>>(new Set());
   const isFirstLoad = useRef(true);
 
-  // ── Firestore real-time listener
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth < 768);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
   useEffect(() => {
     const q = query(collection(db, 'leads'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
@@ -215,12 +183,7 @@ export default function App() {
         const displayName = data.clientName || data.name || 'Sin nombre';
         const displayPhone = data.phoneNumber || data.phone || '—';
         leadsData.push({
-          id: d.id,
-          ...data,
-          displayName,
-          displayPhone,
-          email: data.email || '—',
-          requirement: data.requirement || data.serviceInterest || 'Interesado en servicios'
+          id: d.id, ...data, displayName, displayPhone, email: data.email || '—'
         } as Lead);
       });
 
@@ -237,24 +200,12 @@ export default function App() {
       if (!isFirstLoad.current) {
         leadsData.forEach((lead) => {
           if (!knownLeadIds.current.has(lead.id)) {
-            showLeadNotification(lead);
-            setToast(lead);
-
-            // 🔔 ntfy.sh Secure Channel
-            fetch('https://ntfy.sh/yeiya-leads-secure-7x2w9q-patycabrera-2026', {
-              method: 'POST',
-              headers: {
-                'Title': `🔔 Nuevo lead: ${lead.displayName}`,
-                'Priority': 'high',
-                'Tags': 'bell,tada',
-              },
-              body: `📱 ${lead.displayPhone}\n📧 ${lead.email}\n💡 ${lead.requirement}`,
-            }).catch(() => {});
+            sendNtfy(`🔔 ¡Nuevo Lead: ${lead.displayName}!`, `📱 ${lead.displayPhone}\n📧 ${lead.email}\n💡 ${lead.requirement || 'Servicios'}`);
           }
         });
       }
 
-      knownLeadIds.current = new Set(leadsData.map((l) => l.id));
+      knownLeadIds.current = new Set(leadsData.map(l => l.id));
       isFirstLoad.current = false;
       setLeads(leadsData);
       setLoading(false);
@@ -262,13 +213,11 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  const handleToggleAttended = async (id: string, currentStatus: boolean) => {
-    try {
-      await updateDoc(doc(db, 'leads', id), { attended: !currentStatus });
-    } catch {
-      setError('Error al actualizar.');
-      setTimeout(() => setError(null), 3000);
-    }
+  const runTest = async () => {
+    setTestStatus('sending');
+    const ok = await sendNtfy("🧪 Prueba de Sistema", "Si ves esto, tu configuración de notificaciones es correcta. ✅");
+    setTestStatus(ok ? 'ok' : 'error');
+    setTimeout(() => setTestStatus('idle'), 3000);
   };
 
   const filteredLeads = leads.filter(l => activeTab === 'pending' ? !l.attended : l.attended);
@@ -276,82 +225,61 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#f8fafc] flex flex-col font-sans">
-      
-      {/* ── Mobile-Optimized Header ── */}
-      <header className="bg-slate-900 pt-6 pb-4 px-5 sticky top-0 z-50 shadow-2xl">
-        <div className="flex justify-between items-center mb-6">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-cyan-500 rounded-2xl flex items-center justify-center shadow-lg shadow-cyan-500/30">
-              <Smartphone className="text-white w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-lg font-black text-white leading-none uppercase tracking-wider">Yeiya Leads</h1>
-              <span className="text-cyan-400 text-[10px] font-bold uppercase tracking-[0.2em]">Panel Control</span>
-            </div>
-          </div>
+      <header className="bg-slate-900 pt-5 pb-3 px-4 sticky top-0 z-50 shadow-xl">
+        <div className="flex justify-between items-center mb-4 max-w-[1400px] mx-auto">
           <div className="flex items-center gap-2">
-            <div className="bg-emerald-500/20 px-2 py-1 rounded-full flex items-center gap-1.5 border border-emerald-500/30">
-              <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></span>
-              <span className="text-emerald-400 text-[9px] font-bold">LIVE</span>
-            </div>
+            <Smartphone className="text-cyan-400 w-5 h-5" />
+            <h1 className="text-white font-black text-sm uppercase tracking-tighter">Yeiya Gestor</h1>
           </div>
+          
+          <button 
+            onClick={runTest}
+            className={`px-3 py-1.5 rounded-lg text-[10px] font-bold flex items-center gap-1.5 transition-all border ${
+              testStatus === 'sending' ? 'bg-slate-700 text-slate-400 border-slate-600' :
+              testStatus === 'ok' ? 'bg-emerald-500 text-white border-emerald-400' :
+              testStatus === 'error' ? 'bg-red-500 text-white border-red-400' :
+              'bg-cyan-500/10 text-cyan-400 border-cyan-500/30 hover:bg-cyan-500/20'
+            }`}
+          >
+            <Play className="w-3 h-3" /> {testStatus === 'idle' ? 'PROBAR NOTIF' : testStatus.toUpperCase()}
+          </button>
         </div>
 
-        {/* ── TABS (Pendientes / Seguimiento) ── */}
-        <div className="flex bg-slate-800/50 p-1 rounded-2xl border border-slate-700">
-          <button 
-            onClick={() => setActiveTab('pending')}
-            className={`flex-1 py-3 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${activeTab === 'pending' ? 'bg-white text-slate-900 shadow-lg' : 'text-slate-400'}`}
-          >
-            🔥 Pendientes
-            {pendingCount > 0 && <span className="bg-amber-500 text-white text-[9px] px-1.5 py-0.5 rounded-full">{pendingCount}</span>}
+        <div className="flex bg-slate-800/40 p-1 rounded-xl border border-slate-700 max-w-sm mx-auto">
+          <button onClick={() => setActiveTab('pending')} className={`flex-1 py-2 rounded-lg text-[11px] font-bold transition-all ${activeTab === 'pending' ? 'bg-white text-slate-900' : 'text-slate-400'}`}>
+            🔥 PENDIENTES {pendingCount > 0 && `(${pendingCount})`}
           </button>
-          <button 
-            onClick={() => setActiveTab('followup')}
-            className={`flex-1 py-3 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${activeTab === 'followup' ? 'bg-white text-slate-900 shadow-lg' : 'text-slate-400'}`}
-          >
-            ✅ Seguimiento
+          <button onClick={() => setActiveTab('followup')} className={`flex-1 py-2 rounded-lg text-[11px] font-bold transition-all ${activeTab === 'followup' ? 'bg-white text-slate-900' : 'text-slate-400'}`}>
+            ✅ SEGUIMIENTO
           </button>
         </div>
       </header>
 
-      {/* ── Main Content Area ── */}
-      <main className="flex-1 p-4 pb-24">
+      <main className="flex-1 p-3 md:p-6 max-w-[1400px] mx-auto w-full">
         {loading ? (
-          <div className="h-40 flex flex-col items-center justify-center gap-3">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500"></div>
-            <p className="text-xs text-gray-400 font-medium">Sincronizando con Firebase...</p>
-          </div>
+          <div className="py-20 text-center"><div className="animate-spin h-6 w-6 border-2 border-cyan-500 border-t-transparent rounded-full mx-auto"></div></div>
         ) : filteredLeads.length === 0 ? (
-          <div className="text-center py-20">
-            <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center mx-auto mb-4 border border-gray-100 shadow-sm">
-              <CheckCircle2 className="text-gray-200 w-8 h-8" />
-            </div>
-            <p className="text-gray-500 font-bold text-sm">No hay leads en esta sección</p>
-            <p className="text-gray-400 text-xs mt-1">¡Buen trabajo!</p>
-          </div>
-        ) : (
+          <div className="py-20 text-center text-gray-400 text-xs font-bold uppercase tracking-widest">Sin registros</div>
+        ) : isMobile ? (
           <div className="max-w-md mx-auto">
-            {filteredLeads.map(lead => (
-              <LeadCard 
-                key={lead.id} 
-                lead={lead} 
-                onToggleAttended={handleToggleAttended}
-                onUpdateComment={(id, c) => updateDoc(doc(db, 'leads', id), { comment: c })}
-                onUpdateService={(id, s) => updateDoc(doc(db, 'leads', id), { serviceInterest: s })}
-                onUpdateContactDate={(id, d) => updateDoc(doc(db, 'leads', id), { contactDate: d })}
+            {filteredLeads.map(l => (
+              <LeadCardCompact key={l.id} lead={l} 
+                onToggleAttended={(id: string, s: boolean) => updateDoc(doc(db, 'leads', id), { attended: !s })}
+                onUpdateComment={(id: string, c: string) => updateDoc(doc(db, 'leads', id), { comment: c })}
+                onUpdateService={(id: string, s: string) => updateDoc(doc(db, 'leads', id), { serviceInterest: s })}
+                onUpdateContactDate={(id: string, d: string) => updateDoc(doc(db, 'leads', id), { contactDate: d })}
               />
             ))}
           </div>
+        ) : (
+          <DesktopTable leads={filteredLeads} 
+            onToggleAttended={(id: string, s: boolean) => updateDoc(doc(db, 'leads', id), { attended: !s })}
+            onUpdateComment={(id: string, c: string) => updateDoc(doc(db, 'leads', id), { comment: c })}
+            onUpdateService={(id: string, s: string) => updateDoc(doc(db, 'leads', id), { serviceInterest: s })}
+            onUpdateContactDate={(id: string, d: string) => updateDoc(doc(db, 'leads', id), { contactDate: d })}
+          />
         )}
       </main>
-
-      {toast && <Toast lead={toast} onClose={() => setToast(null)} />}
-
-      <style>{`
-        @keyframes slide-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
-        .animate-slide-in { animation: slide-in 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
-      `}</style>
     </div>
   );
 }
