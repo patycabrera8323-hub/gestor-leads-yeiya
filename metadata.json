@@ -1,0 +1,6 @@
+{
+  "name": "Gestor de Leads Yeia",
+  "description": "Una aplicación conectada a la base de datos de Firebase para visualizar leads y realizar acciones rápidas de contacto (correo, teléfono, SMS, WhatsApp).",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
