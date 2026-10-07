@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { collection, onSnapshot, query, doc, updateDoc, setDoc, deleteDoc } from 'firebase/firestore';
 import { db, messaging, getToken, onMessage, VAPID_KEY } from './firebase';
-import { Mail, Phone, MessageSquare, Send, CheckCircle2, Circle, Bell, BellOff, Smartphone, Clock, User, Briefcase, Calendar, ChevronRight, LayoutGrid, List, Play, Trash2 } from 'lucide-react';
+import { Mail, Phone, MessageSquare, Send, CheckCircle2, Circle, Bell, BellOff, Smartphone, Clock, User, Briefcase, Calendar, ChevronRight, LayoutGrid, List, Play, Trash2, Volume2, X, Sparkles, AlertCircle } from 'lucide-react';
 
 interface Lead {
   id: string;
@@ -34,10 +34,59 @@ function formatSafeDate(ts: any): string {
 
 const NTFY_URL = 'https://ntfy.sh/yeiya-leads-secure-7x2w9q-patycabrera-2026';
 
+// 🔔 Reproductor de sonido y vibración estilo DiDi / Uber Conductor
+function playDidiAlarm() {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+
+    if (ctx.state === 'suspended') {
+      ctx.resume();
+    }
+
+    // Vibración háptica en celulares
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate([500, 150, 500, 150, 800]);
+    }
+
+    // Melodía de timbre de campana de alta frecuencia tipo DiDi (dos ráfagas)
+    const sequence = [
+      { freq: 659.25, start: 0.00, dur: 0.12 }, // E5
+      { freq: 880.00, start: 0.14, dur: 0.12 }, // A5
+      { freq: 1046.50, start: 0.28, dur: 0.15 }, // C6
+      { freq: 1318.51, start: 0.45, dur: 0.35 }, // E6
+
+      { freq: 659.25, start: 0.85, dur: 0.12 }, // E5
+      { freq: 880.00, start: 0.99, dur: 0.12 }, // A5
+      { freq: 1046.50, start: 1.13, dur: 0.15 }, // C6
+      { freq: 1318.51, start: 1.30, dur: 0.45 }, // E6
+    ];
+
+    sequence.forEach(({ freq, start, dur }) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + start);
+
+      gain.gain.setValueAtTime(0.001, ctx.currentTime + start);
+      gain.gain.exponentialRampToValueAtTime(0.5, ctx.currentTime + start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + start + dur);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(ctx.currentTime + start);
+      osc.stop(ctx.currentTime + start + dur + 0.05);
+    });
+  } catch (err) {
+    console.warn("Audio Context error:", err);
+  }
+}
+
 async function sendNtfy(title: string, message: string) {
   try {
-    // IMPORTANTE: Los headers de HTTP no aceptan emojis o tildes directamente en algunos navegadores.
-    // Limpiamos el título para evitar el error "non ISO-8859-1"
     const cleanTitle = title.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x00-\x7F]/g, "");
     
     await fetch(NTFY_URL, {
@@ -45,8 +94,8 @@ async function sendNtfy(title: string, message: string) {
       body: message,
       headers: { 
         'Title': cleanTitle, 
-        'Priority': 'high', 
-        'Tags': 'bell,tada' 
+        'Priority': 'urgent', // Prioridad máxima para sonar como alarma en celular
+        'Tags': 'rotating_light,bell,tada' 
       }
     });
     return true;
@@ -75,7 +124,7 @@ function DesktopTable({ leads, onToggleAttended, onUpdateComment, onUpdateServic
         <tbody className="divide-y divide-gray-100">
           {leads.map((lead: Lead, idx: number) => {
             const isEven = idx % 2 === 0;
-            const pastelBg = isEven ? 'bg-[#f0fdf4]' : 'bg-[#f5f3ff]'; // Verde pastel y Morado pastel
+            const pastelBg = isEven ? 'bg-[#f0fdf4]' : 'bg-[#f5f3ff]';
             return (
               <tr key={lead.id} className={`hover:opacity-90 transition-all ${pastelBg}`}>
                 <td className="px-4 py-4 text-center">
@@ -116,20 +165,20 @@ function DesktopTable({ leads, onToggleAttended, onUpdateComment, onUpdateServic
                   <div className="flex gap-1.5 justify-end">
                     {lead.displayPhone !== '—' && (
                       <>
-                        <a href={`https://wa.me/${lead.displayPhone.replace(/\D/g, '')}`} target="_blank" className="p-2 bg-emerald-500 text-white rounded-lg hover:bg-emerald-600">
+                        <a href={`https://wa.me/${lead.displayPhone.replace(/\D/g, '')}`} target="_blank" rel="noopener noreferrer" className="p-2 bg-emerald-500 text-white rounded-lg hover:bg-emerald-600" title="WhatsApp">
                           <Send className="w-3.5 h-3.5" />
                         </a>
-                        <a href={`tel:${lead.displayPhone}`} className="p-2 bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200">
+                        <a href={`tel:${lead.displayPhone}`} className="p-2 bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200" title="Llamar">
                           <Phone className="w-3.5 h-3.5" />
                         </a>
                       </>
                     )}
                     {lead.email !== '—' && (
-                       <a href={`mailto:${lead.email}`} className="p-2 bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200">
+                      <a href={`mailto:${lead.email}`} className="p-2 bg-slate-100 text-slate-600 rounded-lg hover:bg-slate-200" title="Correo">
                         <Mail className="w-3.5 h-3.5" />
                       </a>
                     )}
-                    <button onClick={() => onDeleteLead(lead.id)} className="p-2 bg-red-50 text-red-500 rounded-lg hover:bg-red-500 hover:text-white transition-colors">
+                    <button onClick={() => onDeleteLead(lead.id)} className="p-2 bg-red-50 text-red-500 rounded-lg hover:bg-red-500 hover:text-white transition-colors" title="Eliminar">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -187,7 +236,7 @@ function LeadCardCompact({ lead, idx, onToggleAttended, onUpdateComment, onUpdat
       <div className="flex gap-2">
         {lead.displayPhone !== '—' && (
           <>
-            <a href={`https://wa.me/${lead.displayPhone.replace(/\D/g, '')}`} target="_blank" className="flex-1 bg-[#25D366] text-white py-2 rounded-lg flex items-center justify-center gap-2 font-bold text-xs shadow-sm">
+            <a href={`https://wa.me/${lead.displayPhone.replace(/\D/g, '')}`} target="_blank" rel="noopener noreferrer" className="flex-1 bg-[#25D366] text-white py-2 rounded-lg flex items-center justify-center gap-2 font-bold text-xs shadow-sm">
               <Send className="w-3 h-3" /> WhatsApp
             </a>
             <a href={`tel:${lead.displayPhone}`} className="bg-white text-slate-600 px-3 rounded-lg flex items-center border border-gray-100 shadow-sm">
@@ -211,6 +260,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'pending' | 'followup'>('pending');
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const [testStatus, setTestStatus] = useState<'idle' | 'sending' | 'ok' | 'error'>('idle');
+  
+  // 🚨 Estado para la Alerta Flotante Tipo DiDi
+  const [incomingLead, setIncomingLead] = useState<Lead | null>(null);
 
   const knownLeadIds = useRef<Set<string>>(new Set());
   const isFirstLoad = useRef(true);
@@ -244,10 +296,16 @@ export default function App() {
         return toMs(b.timestamp) - toMs(a.timestamp);
       });
 
+      // 🚨 DETECCIÓN DE NUEVO LEAD: DISPARAR ALARMA DIDI
       if (!isFirstLoad.current) {
         leadsData.forEach((lead) => {
           if (!knownLeadIds.current.has(lead.id)) {
-            sendNtfy("Nuevo Lead", `${lead.displayName}: ${lead.displayPhone}\n${lead.requirement || 'Servicios'}`);
+            // Sonar alarma DiDi en altavoz
+            playDidiAlarm();
+            // Abrir pantalla de viaje / nuevo cliente tipo DiDi
+            setIncomingLead(lead);
+            // Mandar alerta push al teléfono
+            sendNtfy("🚨 Nuevo Lead DiDi", `${lead.displayName}: ${lead.displayPhone}\n${lead.requirement || 'Servicios'}`);
           }
         });
       }
@@ -260,9 +318,23 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
+  // Función para probar la alarma sonora estilo DiDi manualmente
+  const testDidiSound = () => {
+    playDidiAlarm();
+    // Simular modal tipo DiDi
+    setIncomingLead({
+      id: 'test-preview',
+      displayName: 'Cliente de Prueba (DiDi)',
+      displayPhone: '5512345678',
+      email: 'prueba@ejemplo.com',
+      requirement: 'Cotización urgente para sistema de delivery web con IA'
+    });
+  };
+
   const runTest = async () => {
     setTestStatus('sending');
-    const ok = await sendNtfy("Prueba de Sistema", "Si recibes esto, las notificaciones ya funcionan. Sin errores. ✅");
+    playDidiAlarm();
+    const ok = await sendNtfy("Prueba de Sistema DiDi", "🚨 Si recibes esto, la alarma urgente tipo DiDi funciona al 100% ✅");
     setTestStatus(ok ? 'ok' : 'error');
     setTimeout(() => setTestStatus('idle'), 3000);
   };
@@ -282,25 +354,125 @@ export default function App() {
   const filteredLeads = leads.filter(l => activeTab === 'pending' ? !l.attended : l.attended);
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] flex flex-col font-sans">
-      <header className="bg-slate-900 pt-5 pb-3 px-4 sticky top-0 z-50 shadow-xl">
+    <div className="min-h-screen bg-[#f8fafc] flex flex-col font-sans relative">
+      
+      {/* 🚨 MODAL ESTILO DIDI / UBER AL RECIBIR UN NUEVO LEAD 🚨 */}
+      {incomingLead && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-in fade-in duration-300">
+          <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-black border-2 border-emerald-500 rounded-3xl p-6 max-w-md w-full shadow-[0_0_60px_rgba(16,185,129,0.4)] text-white text-center relative overflow-hidden">
+            
+            {/* Destello de fondo */}
+            <div className="absolute -top-24 -left-24 w-48 h-48 bg-emerald-500/20 rounded-full blur-3xl pointer-events-none animate-pulse"></div>
+            <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-cyan-500/20 rounded-full blur-3xl pointer-events-none animate-pulse"></div>
+
+            <button 
+              onClick={() => setIncomingLead(null)}
+              className="absolute top-4 right-4 text-slate-400 hover:text-white p-2 rounded-full hover:bg-slate-800 transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            {/* Cabecera estilo App DiDi */}
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 text-xs font-black uppercase tracking-wider mb-4 animate-bounce">
+              <Bell className="w-4 h-4 fill-emerald-400" /> ¡NUEVO CLIENTE RECIBIDO!
+            </div>
+
+            <h2 className="text-2xl font-black text-white tracking-tight mb-1">
+              {incomingLead.displayName}
+            </h2>
+            <p className="text-xs text-slate-400 mb-4">Acaba de cotizar a través de SEARMO</p>
+
+            {/* Tarjeta de detalles del pedido / requerimiento */}
+            <div className="bg-slate-800/80 rounded-2xl p-4 text-left border border-slate-700/60 mb-5 space-y-2">
+              <div className="flex items-center gap-2 text-xs text-slate-300">
+                <Phone className="w-3.5 h-3.5 text-cyan-400" />
+                <span className="font-mono font-bold text-white text-sm">{incomingLead.displayPhone}</span>
+              </div>
+              {incomingLead.email && incomingLead.email !== '—' && (
+                <div className="flex items-center gap-2 text-xs text-slate-300">
+                  <Mail className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>{incomingLead.email}</span>
+                </div>
+              )}
+              {incomingLead.requirement && (
+                <div className="pt-2 border-t border-slate-700/50">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Proyecto / Interés:</span>
+                  <p className="text-xs text-emerald-200 italic font-medium leading-relaxed">
+                    "{incomingLead.requirement}"
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Botones Grandes de Acción Inmediata (Estilo DiDi) */}
+            <div className="space-y-2.5">
+              {incomingLead.displayPhone && incomingLead.displayPhone !== '—' && (
+                <a 
+                  href={`https://wa.me/${incomingLead.displayPhone.replace(/\D/g, '')}?text=Hola%20${encodeURIComponent(incomingLead.displayName)},%20te%20contacto%20de%20SEARMO%20respecto%20a%20tu%20proyecto.`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setIncomingLead(null)}
+                  className="w-full py-3.5 bg-[#25D366] hover:bg-[#20bd5a] text-white rounded-xl font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-[#25D366]/20 transition-all hover:scale-[1.02] active:scale-[0.98]"
+                >
+                  <Send className="w-4 h-4" /> ABRIR WHATSAPP AHORA
+                </a>
+              )}
+
+              <div className="flex gap-2">
+                {incomingLead.displayPhone && incomingLead.displayPhone !== '—' && (
+                  <a 
+                    href={`tel:${incomingLead.displayPhone}`}
+                    className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 border border-slate-700 transition-colors"
+                  >
+                    <Phone className="w-3.5 h-3.5" /> LLAMAR
+                  </a>
+                )}
+                <button 
+                  onClick={() => setIncomingLead(null)}
+                  className="flex-1 py-2.5 bg-slate-800/60 hover:bg-slate-800 text-slate-300 rounded-xl font-bold text-xs border border-slate-700 transition-colors"
+                >
+                  ENTENDIDO / CERRAR
+                </button>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      )}
+
+      {/* Header Principal */}
+      <header className="bg-slate-900 pt-5 pb-3 px-4 sticky top-0 z-40 shadow-xl">
         <div className="flex justify-between items-center mb-4 max-w-[1400px] mx-auto">
           <div className="flex items-center gap-2">
             <Smartphone className="text-cyan-400 w-5 h-5" />
             <h1 className="text-white font-black text-sm uppercase tracking-tighter">Yeiya Gestor</h1>
+            <span className="hidden sm:inline-block px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+              Modo DiDi Activo 🔊
+            </span>
           </div>
           
-          <button 
-            onClick={runTest}
-            className={`px-3 py-1.5 rounded-lg text-[10px] font-bold flex items-center gap-1.5 transition-all border ${
-              testStatus === 'sending' ? 'bg-slate-700 text-slate-400 border-slate-600' :
-              testStatus === 'ok' ? 'bg-emerald-500 text-white border-emerald-400' :
-              testStatus === 'error' ? 'bg-red-500 text-white border-red-400' :
-              'bg-cyan-500/10 text-cyan-400 border-cyan-500/30 hover:bg-cyan-500/20'
-            }`}
-          >
-            <Play className="w-3 h-3" /> {testStatus === 'idle' ? 'PROBAR NOTIF' : testStatus.toUpperCase()}
-          </button>
+          <div className="flex items-center gap-2">
+            {/* Botón para Probar Alarma Sonora DiDi */}
+            <button 
+              onClick={testDidiSound}
+              className="px-2.5 py-1.5 rounded-lg text-[10px] font-bold flex items-center gap-1.5 transition-all bg-amber-500/10 text-amber-400 border border-amber-500/30 hover:bg-amber-500/20"
+              title="Prueba el timbre y el aviso flotante"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-amber-400 animate-pulse" /> PROBAR ALARMA DIDI
+            </button>
+
+            <button 
+              onClick={runTest}
+              className={`px-3 py-1.5 rounded-lg text-[10px] font-bold flex items-center gap-1.5 transition-all border ${
+                testStatus === 'sending' ? 'bg-slate-700 text-slate-400 border-slate-600' :
+                testStatus === 'ok' ? 'bg-emerald-500 text-white border-emerald-400' :
+                testStatus === 'error' ? 'bg-red-500 text-white border-red-400' :
+                'bg-cyan-500/10 text-cyan-400 border-cyan-500/30 hover:bg-cyan-500/20'
+              }`}
+            >
+              <Play className="w-3 h-3" /> {testStatus === 'idle' ? 'TEST NTFY' : testStatus.toUpperCase()}
+            </button>
+          </div>
         </div>
 
         <div className="flex bg-slate-800/40 p-1 rounded-xl border border-slate-700 max-w-sm mx-auto">
